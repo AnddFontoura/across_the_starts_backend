@@ -26,7 +26,8 @@ class StructureController extends Controller
         ]);
 
         $base = BaseController::resolveBase($request);
-        $base->load('structures.type.levelConfigs');
+        // Settled so limits (busy builds, command level, slots) are accurate.
+        $this->loadSettledStructures($base);
         $type = StructureType::findOrFail($data['structure_type_id']);
 
         // The structure type must belong to this base's scope (can't build a
@@ -165,7 +166,7 @@ class StructureController extends Controller
     public function collectAll(Request $request): JsonResponse
     {
         $base = BaseController::resolveBase($request);
-        $base->load('structures.type.levelConfigs');
+        $this->loadSettledStructures($base);
 
         DB::transaction(function () use ($base) {
             foreach ($base->structures as $structure) {
@@ -400,9 +401,27 @@ class StructureController extends Controller
         }
 
         $structure->load('type.levelConfigs');
-        // Load sibling structures so command-level checks work.
-        $base->load('structures.type.levelConfigs');
+
+        // Finalize any elapsed build/upgrade BEFORE acting. Otherwise a timer
+        // that ran out but wasn't settled yet looks idle with a stale level:
+        // upgrading would charge the same level twice, and collecting would
+        // let settle() later rewind last_collected_at (double collection).
+        $structure->settle();
+
+        // Load sibling structures (settled too) so command-level checks work.
+        $this->loadSettledStructures($base);
 
         return $base;
+    }
+
+    /**
+     * Load a base's structures and finalize any elapsed build/upgrade timers.
+     */
+    protected function loadSettledStructures(Base $base): void
+    {
+        $base->load('structures.type.levelConfigs');
+        foreach ($base->structures as $s) {
+            $s->settle();
+        }
     }
 }

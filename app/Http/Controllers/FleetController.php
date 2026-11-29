@@ -71,7 +71,7 @@ class FleetController extends Controller
         // Exclude this fleet's current reservations from the availability check.
         $this->composition->validate($user, $data['slots'], $fleet->id);
 
-        DB::transaction(function () use ($fleet, $data) {
+        DB::transaction(function () use ($fleet, $data, $user) {
             $fleet->update([
                 'commander_id' => $data['commander_id'],
                 'name' => $data['name'],
@@ -89,6 +89,8 @@ class FleetController extends Controller
             )['energy_capacity'];
 
             if ((int) $fleet->energy > $capacity) {
+                // The overflow returns to the shared pool instead of vanishing.
+                $this->refundEnergy($user, (int) $fleet->energy - $capacity);
                 $fleet->energy = $capacity;
                 $fleet->save();
             }
@@ -107,7 +109,12 @@ class FleetController extends Controller
     public function destroy(Request $request, Fleet $fleet): JsonResponse
     {
         $this->authorizeFleet($request, $fleet);
-        $fleet->delete();
+
+        DB::transaction(function () use ($request, $fleet) {
+            // Fuel still in the tank goes back to the shared pool.
+            $this->refundEnergy($request->user(), (int) $fleet->energy);
+            $fleet->delete();
+        });
 
         return response()->json([
             'message' => 'Frota desfeita.',
@@ -207,6 +214,19 @@ class FleetController extends Controller
     }
 
     // --- helpers ---
+
+    /** Return energy to the player's shared pool (not counted as collected). */
+    protected function refundEnergy(\App\Models\User $user, int $amount): void
+    {
+        if ($amount <= 0) {
+            return;
+        }
+
+        \App\Models\Base::firstOrCreate([
+            'user_id' => $user->id,
+            'kind' => 'terrestrial',
+        ])->creditResourceRaw('energy', $amount);
+    }
 
     protected function validatePayload(Request $request): array
     {

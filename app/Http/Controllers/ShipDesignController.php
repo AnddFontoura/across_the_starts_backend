@@ -2,7 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Aircraft;
+use App\Models\AircraftBuildOrder;
 use App\Models\AircraftType;
+use App\Models\BattleInstance;
+use App\Models\BattleShip;
+use App\Models\FleetSlot;
 use App\Models\ModuleType;
 use App\Models\ShipDesign;
 use App\Models\ShipDesignModule;
@@ -10,6 +15,7 @@ use App\Services\ShipDesignService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ShipDesignController extends Controller
 {
@@ -143,6 +149,15 @@ class ShipDesignController extends Controller
         $modules = $this->designs->resolveModules($data['modules']);
         $this->designs->validate($base, $modules);
 
+        // Ships already built/queued/assigned keep the stats they were paid
+        // for: re-fitting the blueprint would upgrade them for free. Only a
+        // rename is allowed once the design is in use.
+        if ($this->isInUse($shipDesign) && $this->changesLoadout($shipDesign, $base, $modules)) {
+            throw ValidationException::withMessages([
+                'modules' => ['Este modelo já possui naves construídas, em construção ou em frotas. Crie um novo modelo para alterar casco ou módulos (renomear é permitido).'],
+            ]);
+        }
+
         DB::transaction(function () use ($shipDesign, $base, $data, $modules) {
             $shipDesign->update([
                 'aircraft_type_id' => $base->id,
@@ -171,6 +186,18 @@ class ShipDesignController extends Controller
     public function destroy(Request $request, ShipDesign $shipDesign): JsonResponse
     {
         $this->authorizeDesign($request, $shipDesign);
+
+        // Ships of this design fighting right now must survive until the
+        // battle settles (losses are applied per design).
+        $inBattle = BattleShip::where('ship_design_id', $shipDesign->id)
+            ->whereHas('battleFleet.instance', fn ($q) => $q->where('status', BattleInstance::STATUS_IN_PROGRESS))
+            ->exists();
+        if ($inBattle) {
+            throw ValidationException::withMessages([
+                'design' => ['Este modelo tem naves em uma investigação em andamento. Aguarde o fim da batalha.'],
+            ]);
+        }
+
         $shipDesign->delete();
 
         return response()->json(['message' => 'Modelo removido.']);
@@ -195,6 +222,38 @@ class ShipDesignController extends Controller
         return response()->json([
             'summary' => $this->designs->summarize($base, $modules),
         ]);
+    }
+
+    /** Whether any ship of this design exists, is being built, or sits in a fleet. */
+    protected function isInUse(ShipDesign $design): bool
+    {
+        return Aircraft::where('ship_design_id', $design->id)->where('quantity', '>', 0)->exists()
+            || AircraftBuildOrder::where('ship_design_id', $design->id)->exists()
+            || FleetSlot::where('ship_design_id', $design->id)->exists();
+    }
+
+    /**
+     * Whether the requested hull/modules differ from the design's current
+     * loadout (a pure rename returns false).
+     *
+     * @param  array<int, array{module: ModuleType, quantity: int}>  $modules
+     */
+    protected function changesLoadout(ShipDesign $design, AircraftType $base, array $modules): bool
+    {
+        if ((int) $design->aircraft_type_id !== (int) $base->id) {
+            return true;
+        }
+
+        $current = $design->modules()->pluck('quantity', 'module_type_id')
+            ->map(fn ($q) => (int) $q)->sortKeys()->all();
+
+        $requested = [];
+        foreach ($modules as $m) {
+            $requested[$m['module']->id] = ($requested[$m['module']->id] ?? 0) + (int) $m['quantity'];
+        }
+        ksort($requested);
+
+        return $current !== $requested;
     }
 
     protected function authorizeDesign(Request $request, ShipDesign $design): void

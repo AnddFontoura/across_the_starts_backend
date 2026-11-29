@@ -196,6 +196,8 @@ class BattleSetupService
                     'quantity' => (int) $slot->quantity,
                 ]);
             }
+
+            $index++;
         }
     }
 

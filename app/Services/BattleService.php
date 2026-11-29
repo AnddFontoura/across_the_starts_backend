@@ -10,6 +10,7 @@ use App\Models\BattleInstance;
 use App\Models\BattleShip;
 use App\Models\Commander;
 use App\Models\Fleet;
+use App\Models\FleetSlot;
 use App\Models\Item;
 use App\Models\InvestigationPrize;
 use App\Models\User;
@@ -549,6 +550,24 @@ class BattleService
                         Fleet::where('id', $bf->fleet_id)->delete();
                     } else {
                         Fleet::where('id', $bf->fleet_id)->update(['energy' => (int) $bf->energy]);
+
+                        // Shrink the fleet's composition to the survivors so
+                        // destroyed ships don't come back in the next battle
+                        // (and don't keep reserving inventory they no longer
+                        // have). Stacks wiped out entirely free their slot.
+                        foreach ($bf->ships as $stack) {
+                            if (! $stack->ship_design_id) {
+                                continue;
+                            }
+                            $slotQuery = FleetSlot::where('fleet_id', $bf->fleet_id)
+                                ->where('ship_design_id', $stack->ship_design_id);
+                            $remaining = (int) $stack->quantity_remaining;
+                            if ($remaining <= 0) {
+                                $slotQuery->delete();
+                            } else {
+                                $slotQuery->update(['quantity' => $remaining]);
+                            }
+                        }
                     }
                 }
             }

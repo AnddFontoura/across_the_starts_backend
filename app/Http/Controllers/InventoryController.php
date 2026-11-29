@@ -29,6 +29,12 @@ class InventoryController extends Controller
      */
     public function addItem(Request $request): JsonResponse
     {
+        // Granting arbitrary items is a debug/admin tool: regular players get
+        // items only through gameplay (battle prizes, etc.).
+        if (! $request->user()->is_admin) {
+            abort(403, 'Apenas administradores podem adicionar itens diretamente.');
+        }
+
         $data = $request->validate([
             'item_id' => ['required', 'integer', 'exists:items,id'],
             'quantity' => ['nullable', 'integer', 'min:1', 'max:1000000'],
