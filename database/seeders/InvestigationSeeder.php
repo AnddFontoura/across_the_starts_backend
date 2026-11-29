@@ -34,7 +34,8 @@ class InvestigationSeeder extends Seeder
             ]
         );
 
-        $enemyType = AircraftType::query()->orderBy('id')->first();
+        $enemyType = AircraftType::where('key', 'alpha')->first()
+            ?? AircraftType::query()->orderBy('id')->first();
         if (! $enemyType) {
             // No aircraft types seeded yet; skip (seeder order should prevent this).
             return;

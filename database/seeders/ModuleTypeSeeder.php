@@ -21,7 +21,7 @@ class ModuleTypeSeeder extends Seeder
                 'name' => 'Motor Iônico',
                 'description' => 'Aumenta o movimento da nave.',
                 'color' => '#4fc3f7',
-                'movement' => 30,
+                'movement' => 1,
                 'attack' => 0,
                 'hull' => 0,
                 'shield' => 0,
